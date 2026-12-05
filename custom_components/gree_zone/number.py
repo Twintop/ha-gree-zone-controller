@@ -12,7 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DOMAIN
 from .coordinator import GreeZoneCoordinator
 from .entity import GreeZoneEntity
-from .temperature import MAX_C, MAX_F, MIN_C, MIN_F, UNIT_F, from_unit, to_unit
+from .temperature import MAX_C, MAX_F, MIN_C, MIN_F, UNIT_F, to_unit
 
 
 async def async_setup_entry(
@@ -64,6 +64,4 @@ class GreeZoneSetpoint(GreeZoneEntity, NumberEntity):
         return to_unit(raw, self.values.get("StFahFlg", 0), self.coordinator.temperature_unit)
 
     async def async_set_native_value(self, value: float) -> None:
-        raw, bit = from_unit(value, self.coordinator.temperature_unit)
-        # Both columns: the controller keeps an old bit when only StTem is sent.
-        await self.coordinator.async_command(self.sub_mac, {"StTem": raw, "StFahFlg": bit})
+        await self.coordinator.async_set_setpoint(self.sub_mac, value)

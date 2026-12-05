@@ -8,7 +8,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -22,9 +22,11 @@ from .const import (
     CONF_ZONES,
     DEFAULT_SETPOINT_MEMORY,
     DOMAIN,
+    MODE_AUTO,
     SCAN_INTERVAL_SECONDS,
     ZONE_COLS,
 )
+from .temperature import from_unit
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -97,6 +99,8 @@ class GreeZoneCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
 
     async def async_load_memory(self) -> None:
         self.setpoint_memory = await self._store.async_load() or {}
+        # Up to 0.2.1 Auto was learned too: those are the controller's own values.
+        self.setpoint_memory.pop(str(MODE_AUTO), None)
 
     @property
     def memory_enabled(self) -> bool:
@@ -107,6 +111,9 @@ class GreeZoneCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         return bool(self.entry.options.get(CONF_SETPOINT_MEMORY, DEFAULT_SETPOINT_MEMORY))
 
     def _remember(self, mode: int, zone_mac: str, setpoint: Setpoint) -> None:
+        if mode == MODE_AUTO:
+            # The controller sets the setpoints itself in Auto
+            return
         slot = self.setpoint_memory.setdefault(str(mode), {})
         if slot.get(zone_mac) != setpoint:
             slot[zone_mac] = dict(setpoint)
@@ -201,6 +208,19 @@ class GreeZoneCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             self.async_set_updated_data(self.data)
         async_call_later(self.hass, CONFIRM_DELAY_SECONDS, self._async_confirm)
 
+    async def async_set_setpoint(self, zone_mac: str, value: float) -> None:
+        """Set a zone's setpoint, in the controller's unit. Refused in Auto."""
+        if (self.data or {}).get(self.ac_unit, {}).get("Mod") == MODE_AUTO:
+            name = next((z["name"] for z in self.zones if z["mac"] == zone_mac), zone_mac)
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="auto_sets_setpoints",
+                translation_placeholders={"zone": name},
+            )
+        raw, bit = from_unit(value, self.temperature_unit)
+        # Both columns: the controller keeps an old bit when only StTem is sent.
+        await self.async_command(zone_mac, {"StTem": raw, "StFahFlg": bit})
+
     async def async_set_mode(self, mode: int) -> None:
         """Switch mode and, with the memory on, recall that mode's zone setpoints."""
         current = (self.data or {}).get(self.ac_unit, {}).get("Mod")
@@ -217,7 +237,7 @@ class GreeZoneCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     for zone_mac, setpoint in setpoints.items():
                         self._remember(current, zone_mac, setpoint)
         await self.async_command(self.ac_unit, {"Pow": 1, "Mod": mode})
-        if not use_memory:
+        if not use_memory or mode == MODE_AUTO:
             return
         for zone in self.zones:
             stored = self.setpoint_memory.get(str(mode), {}).get(zone["mac"])

@@ -29,3 +29,8 @@ ZONE_COLS = ["Pow"]
 
 # The AC unit is the sub-unit whose MAC ends in 00, the others are the zones.
 AC_UNIT_SUFFIX = "00"
+
+# Mod of Auto. In Auto the controller sets every zone's setpoint itself (20 °C
+# to heat, 25 °C to cool) and overwrites a setpoint sent meanwhile within about
+# 20 s, so zone setpoints are neither set nor remembered in Auto.
+MODE_AUTO = 5

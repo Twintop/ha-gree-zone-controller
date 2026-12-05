@@ -17,7 +17,7 @@ its WiFi module is fragile. This integration handles all of that.
 | `climate` | AC power, mode (Cool / Heat / Dry / Fan / Auto) and fan speed (Auto, Low … High, Turbo in Cool/Heat). Attribute `setpoint_memory` shows the remembered per-mode setpoints, in the controller's unit. |
 | `switch` **System** | Whole-system power. Zones keep their own on/off setting while the system is off, exactly like the wall panel. |
 | `switch` per zone | Opens/closes the zone. Zones marked *always open* get no switch: turning them off is refused by the controller or shuts the whole system down. |
-| `number` per zone | Zone target temperature in the controller's unit: 16–30 °C in half degrees, or 61–86 °F. Home Assistant shows it in your own unit. The wall panel shows only whole degrees in °C, so it shows 18 for 18.5. |
+| `number` per zone | Zone target temperature in the controller's unit: 16–30 °C in half degrees, or 61–86 °F. Home Assistant shows it in your own unit. The wall panel shows only whole degrees in °C, so it shows 18 for 18.5. In Auto it can't be changed: see [Auto mode](#auto-mode). |
 | `select` **Temperature unit** | °C or °F for the whole controller, wall panel included. |
 
 ### Per-mode setpoint memory
@@ -34,6 +34,9 @@ Assistant) bypass that, so the integration keeps its own copy:
   comes back exactly;
 * the memory survives restarts (`.storage/gree_zone.<entry_id>.setpoints`).
   A memory saved by version 0.1 is converted when it is loaded.
+* Auto is left out: the controller sets the setpoints itself there, so nothing
+  is learned in Auto and nothing is sent when you switch to it. Auto values
+  learned by version 0.2.1 or earlier are dropped when the memory is loaded.
 
 A mode's values are learned once the system has run in that mode for one poll.
 
@@ -41,6 +44,14 @@ It is on by default. To turn it off, open the integration and choose
 **Configure**, then untick **Remember zone setpoints per mode**. A mode change
 then leaves the zone setpoints as they are. What was learned is kept, so
 turning it on again carries on from there.
+
+### Auto mode
+
+In Auto the controller sets every zone's setpoint itself: 20 °C when it heats
+and 25 °C when it cools, going by the temperature of the always-open zone. A
+setpoint sent in Auto is put back within about 20 seconds. So in Auto the zone
+target temperatures only show what the controller uses, and setting one is
+refused with a message. Pick Cool, Heat, Dry or Fan to set them.
 
 ### Not available: zone temperatures and airflow
 

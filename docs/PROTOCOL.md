@@ -125,6 +125,18 @@ exposes no per-mode setpoint fields, so a client that wants panel-like
 behaviour must remember setpoints per mode itself — see the integration's
 coordinator.
 
+## Auto mode
+
+In Auto (`Mod` 5) the controller sets every zone's `StTem` itself: 20 °C when
+it heats and 25 °C when it cools, going by the temperature of the always-open
+zone ([issue #1](https://github.com/Twintop/ha-gree-zone-controller/issues/1)).
+A setpoint written over WiFi in Auto is accepted and then put back. Seen on
+2026-11-25: zones set to 22, 22.5, 19.5 and 21 °C in Auto all read 20 °C again
+13–20 s after the last change, and the same happened when all four were set to
+22 °C a few minutes later. On entering Auto all zones showed 20 °C (and 25 °C
+once). So the integration refuses zone setpoints in Auto, and its per-mode
+memory neither learns Auto nor sends anything when switching to it.
+
 ## Message types handled by the module
 
 LAN: `scan`, `pack` → `bind`, `status`, `cmd`, `subDev`, `setT`/`queryT`/`updateT`/`deleteT` (timers), `wlan`, `upgrade`.

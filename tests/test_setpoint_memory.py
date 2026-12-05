@@ -31,12 +31,13 @@ class DataUpdateCoordinator(Generic[T]):
 
 class Store(Generic[T]):
     saved = None
+    loaded = None
 
     def __init__(self, hass, version, key):
         pass
 
     async def async_load(self):
-        return None
+        return Store.loaded
 
     def async_delay_save(self, func, delay):
         Store.saved = func()
@@ -46,12 +47,20 @@ class Err(Exception):
     pass
 
 
+class Refused(Err):
+    def __init__(self, *, translation_domain, translation_key, translation_placeholders):
+        super().__init__(translation_key)
+        self.translation_domain = translation_domain
+        self.translation_key = translation_key
+        self.translation_placeholders = translation_placeholders
+
+
 for pkg in ("homeassistant", "homeassistant.helpers"):
     stub(pkg, __path__=[])
 stub("homeassistant.const", CONF_HOST="host")
 stub("homeassistant.config_entries", ConfigEntry=object)
 stub("homeassistant.core", HomeAssistant=object)
-stub("homeassistant.exceptions", HomeAssistantError=Err)
+stub("homeassistant.exceptions", HomeAssistantError=Err, ServiceValidationError=Refused)
 stub("homeassistant.helpers.event", async_call_later=lambda hass, delay, action: None)
 stub("homeassistant.helpers.storage", Store=Store)
 stub("homeassistant.helpers.update_coordinator", DataUpdateCoordinator=DataUpdateCoordinator, UpdateFailed=Err)
@@ -87,6 +96,13 @@ class FakeController:
 
     async def command(self, target, values):
         self.state[target].update(values)
+        if self.state[AC]["Mod"] == 5:
+            self.auto()
+
+    def auto(self):
+        """In Auto the controller sets every zone's setpoint itself, here 20 °C."""
+        for z in Z:
+            self.state[z].update({"StTem": 4, "StFahFlg": 0})
 
     async def bind(self):
         raise GreeZoneError("unused")
@@ -231,8 +247,55 @@ async def memory_off():
     assert raws(c.setpoint_memory["2"]) == dict(zip(Z, [3, 4, 6, 4])), c.setpoint_memory
 
 
+async def auto_mode():
+    """In Auto the controller sets the setpoints, so none is set, learned or recalled.
+
+    A memory saved by 0.2.1 or earlier can hold Auto: it is dropped when it is loaded.
+    """
+    heat = {z: {"StTem": t, "StFahFlg": 0} for z, t in zip(Z, [3, 2, 1, 4])}
+    Store.loaded = {"2": heat, "5": {z: {"StTem": 4, "StFahFlg": 0} for z in Z}}
+    try:
+        dev = FakeController()
+        c = coord.GreeZoneCoordinator(object(), Entry(), dev)
+        await c.async_load_memory()
+    finally:
+        Store.loaded = None
+    assert c.setpoint_memory == {"2": heat}, c.setpoint_memory
+
+    await poll(c)
+    await poll(c, advance=25)          # Cool learned
+    await c.async_set_mode(5)          # -> Auto: Cool kept, nothing recalled
+    assert raws(c.setpoint_memory["1"]) == dict(zip(Z, [3, 4, 2, 4])), c.setpoint_memory
+    assert dev.setpoints() == [20, 20, 20, 20], dev.setpoints()
+    await poll(c, advance=1)
+    await poll(c, advance=25)          # Auto steady, but not learned
+    assert "5" not in c.setpoint_memory, c.setpoint_memory
+
+    try:
+        await c.async_set_setpoint("z03", 22)
+    except Refused as err:
+        assert (err.translation_domain, err.translation_key) == ("gree_zone", "auto_sets_setpoints")
+        assert err.translation_placeholders == {"zone": "z03"}
+    else:
+        raise AssertionError("a setpoint was sent in Auto")
+    assert dev.setpoints() == [20, 20, 20, 20], dev.setpoints()
+
+    await c.async_set_mode(2)          # -> Heat: recalled, and Auto not stored on the way out
+    assert dev.setpoints() == [19, 18, 17, 20], dev.setpoints()
+    assert "5" not in c.setpoint_memory, c.setpoint_memory
+    await poll(c, advance=1)
+    await poll(c, advance=25)
+    await c.async_set_setpoint("z03", 21.5)  # outside Auto it goes out, with the bit
+    assert dev.state["z03"] == {"Pow": 1, "StTem": 5, "StFahFlg": 1}, dev.state["z03"]
+    assert c.setpoint_memory["2"]["z03"] == {"StTem": 5, "StFahFlg": 1}, c.setpoint_memory
+
+
 def test_memory_off():
     asyncio.run(memory_off())
+
+
+def test_auto_mode():
+    asyncio.run(auto_mode())
 
 
 def test_memory_migration():
@@ -253,4 +316,5 @@ def test_setpoint_memory():
 if __name__ == "__main__":
     test_setpoint_memory()
     test_memory_off()
+    test_auto_mode()
     test_memory_migration()

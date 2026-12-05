@@ -30,9 +30,14 @@
           "setpoint_memory": "Remember zone setpoints per mode"
         },
         "data_description": {
-          "setpoint_memory": "Like the wall panel: learn each zone's setpoint per mode, and set them again when you change the mode from Home Assistant. Off: a mode change leaves the zone setpoints as they are. What was learned is kept."
+          "setpoint_memory": "Like the wall panel: learn each zone's setpoint per mode, and set them again when you change the mode from Home Assistant. Auto is left out, because the controller sets the zone setpoints itself there. Off: a mode change leaves the zone setpoints as they are. What was learned is kept."
         }
       }
+    }
+  },
+  "exceptions": {
+    "auto_sets_setpoints": {
+      "message": "In Auto the controller sets the zone setpoints itself, so the setpoint of {zone} cannot be changed. Switch to another mode first."
     }
   }
 }
