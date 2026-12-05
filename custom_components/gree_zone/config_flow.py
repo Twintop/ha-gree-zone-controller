@@ -1,5 +1,6 @@
 """Config flow: discover the controller, bind, then name the zones. Options flow:
-whether the zone setpoints are remembered per mode."""
+whether the zone setpoints are remembered per mode, and a temperature sensor
+per zone."""
 from __future__ import annotations
 
 from typing import Any
@@ -7,23 +8,45 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
-from homeassistant.const import CONF_HOST
+from homeassistant.const import CONF_HOST, UnitOfTemperature
 from homeassistant.core import callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, selector
 
 from .api import GreeZoneClient, GreeZoneError
 from .const import (
     AC_UNIT_SUFFIX,
     CONF_AC_UNIT,
+    CONF_AUTO_CALIBRATION,
+    CONF_FORGET_CALIBRATION,
     CONF_KEY,
     CONF_MAC,
+    CONF_OFFSET,
+    CONF_SENSOR,
     CONF_SETPOINT_MEMORY,
+    CONF_ZONE_SENSORS,
     CONF_ZONES,
+    DEFAULT_AUTO_CALIBRATION,
     DEFAULT_SETPOINT_MEMORY,
     DOMAIN,
+    MAX_OFFSET,
 )
 
 CONF_ALWAYS_ON = "always_on"
+
+SENSOR_SELECTOR = selector.EntitySelector(
+    selector.EntitySelectorConfig(
+        filter=selector.EntityFilterSelectorConfig(domain="sensor", device_class="temperature")
+    )
+)
+OFFSET_SELECTOR = selector.NumberSelector(
+    selector.NumberSelectorConfig(
+        min=-MAX_OFFSET,
+        max=MAX_OFFSET,
+        step=0.1,
+        mode=selector.NumberSelectorMode.BOX,
+        unit_of_measurement=UnitOfTemperature.CELSIUS,
+    )
+)
 
 
 class GreeZoneConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -90,13 +113,70 @@ class GreeZoneConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class GreeZoneOptionsFlow(OptionsFlow):
-    """One option: remember the zone setpoints per mode, on by default."""
+    """Remember the zone setpoints per mode, on by default. And per zone a
+    temperature sensor with an offset: a zone with a sensor gets a climate entity.
+    The offsets can be learned (off by default), and what was learned forgotten.
+
+    The form has the fields zone_1_sensor and zone_1_offset, and so on, in the
+    order of the zones. The options keep them per zone MAC.
+    """
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        zones = dict(enumerate(self.config_entry.data[CONF_ZONES], start=1))
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
-        current = self.config_entry.options.get(CONF_SETPOINT_MEMORY, DEFAULT_SETPOINT_MEMORY)
+            if user_input.get(CONF_FORGET_CALIBRATION):
+                # Not kept as an option: it is done now. The form is only there
+                # for a loaded entry, so the coordinator is too.
+                coordinator = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
+                if coordinator is not None:
+                    await coordinator.async_forget_calibration()
+            return self.async_create_entry(
+                data={
+                    CONF_SETPOINT_MEMORY: user_input[CONF_SETPOINT_MEMORY],
+                    CONF_AUTO_CALIBRATION: user_input.get(
+                        CONF_AUTO_CALIBRATION, DEFAULT_AUTO_CALIBRATION
+                    ),
+                    # A zone whose sensor field was left empty is not linked.
+                    CONF_ZONE_SENSORS: {
+                        zone["mac"]: {
+                            CONF_SENSOR: user_input[f"zone_{n}_sensor"],
+                            CONF_OFFSET: round(user_input.get(f"zone_{n}_offset", 0.0), 1),
+                        }
+                        for n, zone in zones.items()
+                        if user_input.get(f"zone_{n}_sensor")
+                    },
+                }
+            )
+        options = self.config_entry.options
+        links = options.get(CONF_ZONE_SENSORS, {})
+        schema: dict[Any, Any] = {
+            vol.Required(
+                CONF_SETPOINT_MEMORY,
+                default=options.get(CONF_SETPOINT_MEMORY, DEFAULT_SETPOINT_MEMORY),
+            ): bool
+        }
+        for n, zone in zones.items():
+            link = links.get(zone["mac"], {})
+            # A suggested value, not a default, so the field can be emptied.
+            schema[
+                vol.Optional(
+                    f"zone_{n}_sensor", description={"suggested_value": link.get(CONF_SENSOR)}
+                )
+            ] = SENSOR_SELECTOR
+            schema[
+                vol.Optional(f"zone_{n}_offset", default=link.get(CONF_OFFSET, 0.0))
+            ] = OFFSET_SELECTOR
+        schema[
+            vol.Required(
+                CONF_AUTO_CALIBRATION,
+                default=options.get(CONF_AUTO_CALIBRATION, DEFAULT_AUTO_CALIBRATION),
+            )
+        ] = bool
+        schema[vol.Required(CONF_FORGET_CALIBRATION, default=False)] = bool
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema({vol.Required(CONF_SETPOINT_MEMORY, default=current): bool}),
+            data_schema=vol.Schema(schema),
+            description_placeholders={
+                "zones": "\n".join(f"- Zone {n}: {zone['name']}" for n, zone in zones.items())
+            },
         )

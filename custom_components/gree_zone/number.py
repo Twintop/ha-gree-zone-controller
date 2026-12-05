@@ -5,14 +5,12 @@ from typing import Any
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .coordinator import GreeZoneCoordinator
-from .entity import GreeZoneEntity
-from .temperature import MAX_C, MAX_F, MIN_C, MIN_F, UNIT_F, to_unit
+from .entity import GreeZoneSetpointEntity
 
 
 async def async_setup_entry(
@@ -22,7 +20,7 @@ async def async_setup_entry(
     async_add_entities(GreeZoneSetpoint(coordinator, zone) for zone in coordinator.zones)
 
 
-class GreeZoneSetpoint(GreeZoneEntity, NumberEntity):
+class GreeZoneSetpoint(GreeZoneSetpointEntity, NumberEntity):
     """A zone's setpoint, in the controller's unit: half degrees in °C, whole in °F.
 
     Home Assistant shows it in the user's own unit.
@@ -37,31 +35,24 @@ class GreeZoneSetpoint(GreeZoneEntity, NumberEntity):
         self._attr_unique_id = f"{zone['mac']}_target_temperature"
 
     @property
-    def _fahrenheit(self) -> bool:
-        return self.coordinator.temperature_unit == UNIT_F
-
-    @property
     def native_unit_of_measurement(self) -> str:
-        return UnitOfTemperature.FAHRENHEIT if self._fahrenheit else UnitOfTemperature.CELSIUS
+        return self.setpoint_unit
 
     @property
     def native_min_value(self) -> float:
-        return MIN_F if self._fahrenheit else MIN_C
+        return self.setpoint_min
 
     @property
     def native_max_value(self) -> float:
-        return MAX_F if self._fahrenheit else MAX_C
+        return self.setpoint_max
 
     @property
     def native_step(self) -> float:
-        return 1 if self._fahrenheit else 0.5
+        return self.setpoint_step
 
     @property
     def native_value(self) -> float | None:
-        raw = self.values.get("StTem")
-        if raw is None:
-            return None
-        return to_unit(raw, self.values.get("StFahFlg", 0), self.coordinator.temperature_unit)
+        return self.setpoint
 
     async def async_set_native_value(self, value: float) -> None:
-        await self.coordinator.async_set_setpoint(self.sub_mac, value)
+        await self.async_set_setpoint(value)

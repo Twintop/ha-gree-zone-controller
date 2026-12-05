@@ -14,19 +14,26 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import GreeZoneClient, GreeZoneError
+from .calibration import Calibrator, regulating_mode
 from .const import (
     AC_COLS,
     CONF_AC_UNIT,
+    CONF_AUTO_CALIBRATION,
     CONF_KEY,
+    CONF_OFFSET,
+    CONF_SENSOR,
     CONF_SETPOINT_MEMORY,
+    CONF_ZONE_SENSORS,
     CONF_ZONES,
+    DEFAULT_AUTO_CALIBRATION,
     DEFAULT_SETPOINT_MEMORY,
     DOMAIN,
     MODE_AUTO,
+    REGULATING_MODES,
     SCAN_INTERVAL_SECONDS,
     ZONE_COLS,
 )
-from .temperature import from_unit
+from .temperature import from_unit, setpoint_celsius
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -71,6 +78,18 @@ class _MemoryStore(Store[SetpointMemory]):
         return migrate_memory(old_data)
 
 
+# What calibration.py learned about the linked sensors, see Calibrator.as_dict.
+CALIBRATION_STORAGE_VERSION = 1
+
+
+class _CalibrationStore(Store[dict[str, Any]]):
+    """The learned calibration on disk."""
+
+
+def calibration_store(hass: HomeAssistant, entry_id: str) -> _CalibrationStore:
+    return _CalibrationStore(hass, CALIBRATION_STORAGE_VERSION, f"{DOMAIN}.{entry_id}.calibration")
+
+
 class GreeZoneCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     """Polls the AC unit and every zone; data is {sub_mac: {col: value}}."""
 
@@ -96,11 +115,119 @@ class GreeZoneCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self._store = _MemoryStore(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.setpoints")
         self._mode: int | None = None
         self._mode_since = 0.0
+        # The sensor links the zone climate entities are set up with. A link that
+        # changes in the options needs a reload; an offset is read when needed.
+        self.sensor_links: dict[str, str] = self.linked_sensors()
+        self.calibration = Calibrator()
+        self._calibration_store = calibration_store(hass, entry.entry_id)
+        self._calibration_unsaved = False
 
     async def async_load_memory(self) -> None:
         self.setpoint_memory = await self._store.async_load() or {}
         # Up to 0.2.1 Auto was learned too: those are the controller's own values.
         self.setpoint_memory.pop(str(MODE_AUTO), None)
+
+    async def async_load_calibration(self) -> None:
+        """What was learned so far. Samples belong to a zone's sensor: those of a
+        zone that has another sensor now, or none, are dropped."""
+        self.calibration = Calibrator(await self._calibration_store.async_load())
+        if self.calibration.set_sensors(self.sensor_links):
+            self._save_calibration()
+
+    def linked_sensors(self) -> dict[str, str]:
+        """The zone_sensors option as {zone mac: sensor entity_id}."""
+        links = self.entry.options.get(CONF_ZONE_SENSORS, {})
+        return {
+            zone["mac"]: links[zone["mac"]][CONF_SENSOR]
+            for zone in self.zones
+            if links.get(zone["mac"], {}).get(CONF_SENSOR)
+        }
+
+    def zone_offset(self, zone_mac: str) -> float:
+        """What is added to the reading of a zone's linked sensor, in °C."""
+        link = self.entry.options.get(CONF_ZONE_SENSORS, {}).get(zone_mac, {})
+        return float(link.get(CONF_OFFSET) or 0.0)
+
+    @property
+    def calibration_enabled(self) -> bool:
+        """The auto_calibration option. Off: nothing is learned, and the offset
+        from the options is used.
+
+        What was learned is kept, so turning it on again carries on from there.
+        """
+        return bool(self.entry.options.get(CONF_AUTO_CALIBRATION, DEFAULT_AUTO_CALIBRATION))
+
+    def applied_offset(self, zone_mac: str) -> tuple[float, str]:
+        """The offset that is added to a zone's reading now, in °C, and whether
+        it is "learned" or "manual" (the one from the options)."""
+        return self.calibration.applied_offset(
+            zone_mac, self.zone_offset(zone_mac), self.calibration_enabled
+        )
+
+    def calibration_reading(self, zone_mac: str, when: float, value: float | None) -> None:
+        """A new reading of a zone's linked sensor, in °C. None: not a number."""
+        if not self.calibration_enabled:
+            return
+        if self.calibration.add_reading(zone_mac, when, value) is not None:
+            self._save_calibration()
+
+    async def async_forget_calibration(self) -> None:
+        """Drop everything that was learned about the linked sensors."""
+        self.calibration.forget()
+        self._calibration_unsaved = True
+        await self.async_save_calibration()
+
+    def _save_calibration(self) -> None:
+        self._calibration_unsaved = True
+        self._calibration_store.async_delay_save(self._calibration_data, 5)
+
+    def _calibration_data(self) -> dict[str, Any]:
+        self._calibration_unsaved = False
+        return self.calibration.as_dict()
+
+    async def async_save_calibration(self) -> None:
+        """Write what was learned now, if it was not written yet: a reload reads
+        it back at once, before a delayed save would have happened."""
+        if self._calibration_unsaved:
+            await self._calibration_store.async_save(self._calibration_data())
+
+    def _sync_calibration(self, data: dict[str, dict[str, Any]]) -> None:
+        """Tell the calibration what every zone with a sensor is doing.
+
+        A zone learns while it can cycle on its own with an unchanged target.
+        Anything that changes that starts its turning points afresh.
+        """
+        system = data.get(self.ac_unit, {})
+        system_on = system.get("Pow") == 1
+        mode = REGULATING_MODES.get(system.get("Mod"))
+        # Kept also while nothing is learned, and saved with the next sample.
+        mode_changed = self.calibration.note_mode(mode if system_on else None)
+        enabled = self.calibration_enabled
+        if enabled and mode_changed:
+            self._save_calibration()
+        unit = system.get("TemUnit")
+        is_open = {
+            zone["mac"]: zone["always_on"] or data.get(zone["mac"], {}).get("Pow") == 1
+            for zone in self.zones
+        }
+        for zone in self.zones:
+            mac = zone["mac"]
+            if mac not in self.sensor_links:
+                continue
+            values = data.get(mac, {})
+            zone_mode = None
+            if enabled and values.get("StTem") is not None:
+                zone_mode = regulating_mode(
+                    system_on,
+                    mode,
+                    is_open[mac],
+                    zone["always_on"],
+                    any(other_open for other, other_open in is_open.items() if other != mac),
+                )
+            target = None
+            if zone_mode is not None:
+                target = setpoint_celsius(values["StTem"], values.get("StFahFlg", 0), unit)
+            self.calibration.set_context(mac, zone_mode, target, unit)
 
     @property
     def memory_enabled(self) -> bool:
@@ -174,6 +301,7 @@ class GreeZoneCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     self.entry, data={**self.entry.data, CONF_KEY: key}
                 )
         self._apply_held(data)
+        self._sync_calibration(data)
         return data
 
     def _apply_held(self, data: dict[str, dict[str, Any]]) -> None:
@@ -205,6 +333,7 @@ class GreeZoneCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 and mode is not None
             ):
                 self._remember(mode, target, self._setpoint_of(target))
+            self._sync_calibration(self.data)
             self.async_set_updated_data(self.data)
         async_call_later(self.hass, CONFIRM_DELAY_SECONDS, self._async_confirm)
 

@@ -56,6 +56,31 @@ def test_the_unit_picks_the_table():
     assert temperature.from_unit(19.5, 0) == (3, 1)
 
 
+def test_a_linked_sensor_in_the_unit_of_the_controller():
+    """A zone's sensor reports in °C, °F or K. The controller is in °C or °F."""
+    assert temperature.sensor_to_unit("21.63", "°C", 0, 0) == 21.63
+    assert temperature.sensor_to_unit("21.5", "°C", 0, 1) == 70.7
+    assert temperature.sensor_to_unit("70.7", "°F", 0, 0) == 21.5
+    assert temperature.sensor_to_unit("70.7", "°F", 0, 1) == 70.7
+    assert temperature.sensor_to_unit("294.65", "K", 0, 0) == 21.5
+    assert temperature.sensor_to_unit(21.5, None, 0, None) == 21.5
+
+
+def test_the_offset_is_a_difference_in_celsius():
+    """0.5 °C more is 0.9 °F more, whatever unit the sensor has."""
+    assert temperature.sensor_to_unit("21.5", "°C", 0.5, 0) == 22.0
+    assert temperature.sensor_to_unit("21.5", "°C", -1.5, 0) == 20.0
+    assert temperature.sensor_to_unit("21.5", "°C", 0.5, 1) == 71.6
+    assert temperature.sensor_to_unit("70.7", "°F", 0.5, 1) == 71.6
+    assert temperature.sensor_to_unit("70.7", "°F", 0.5, 0) == 22.0
+
+
+def test_a_reading_that_is_not_a_number():
+    """An unavailable or unknown sensor has no temperature."""
+    for state in ("unavailable", "unknown", "", "nan", "inf", "-inf", None):
+        assert temperature.sensor_to_unit(state, "°C", 0.5, 0) is None, state
+
+
 if __name__ == "__main__":
     for name, test in list(globals().items()):
         if name.startswith("test_"):

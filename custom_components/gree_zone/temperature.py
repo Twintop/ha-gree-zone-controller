@@ -17,6 +17,8 @@ No Home Assistant imports, so the tests can load this file on its own.
 """
 from __future__ import annotations
 
+import math
+
 OFFSET = 16
 MIN_C, MAX_C = 16, 30
 MIN_F, MAX_F = 61, 86
@@ -64,3 +66,37 @@ def to_unit(raw: int, bit: int, unit: int | None) -> float:
 def from_unit(value: float, unit: int | None) -> tuple[int, int]:
     """StTem and bit for a value in the controller's unit."""
     return from_fahrenheit(value) if unit == UNIT_F else from_celsius(value)
+
+
+def setpoint_celsius(raw: int, bit: int, unit: int | None) -> float:
+    """StTem and bit as °C, whatever unit the controller is in.
+
+    In °F the pair stands for a whole °F value, which is not the half degree
+    that to_celsius makes of it: 67 °F is 19.44 °C, not 19.5.
+    """
+    if unit == UNIT_F:
+        return round((to_fahrenheit(raw, bit) - 32) * 5 / 9, 2)
+    return to_celsius(raw, bit)
+
+
+def sensor_to_unit(
+    state: str | float, state_unit: str | None, offset: float, unit: int | None
+) -> float | None:
+    """The reading of a zone's linked sensor in the controller's unit.
+
+    The sensor reports in °C, °F or K; anything else is taken as °C. The
+    offset is a difference in °C. It is added in °C, so in °F it is scaled and
+    not shifted by 32. None when the reading is not a number.
+    """
+    try:
+        value = float(state)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value):
+        return None
+    if state_unit == "°F":
+        value = (value - 32) * 5 / 9
+    elif state_unit == "K":
+        value -= 273.15
+    value += offset
+    return round(value * 9 / 5 + 32 if unit == UNIT_F else value, 2)

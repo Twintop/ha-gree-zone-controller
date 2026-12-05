@@ -19,6 +19,7 @@ all of that. The same support is now also part of
 | `switch` **System** | Whole-system power. Zones keep their own on/off setting while the system is off, exactly like the wall panel. |
 | `switch` per zone | Opens/closes the zone. Zones marked *always open* get no switch: turning them off is refused by the controller or shuts the whole system down. |
 | `number` per zone | Zone target temperature in the controller's unit: 16–30 °C in half degrees, or 61–86 °F. Home Assistant shows it in your own unit. The wall panel shows only whole degrees in °C, so it shows 18 for 18.5. In Auto it can't be changed: see [Auto mode](#auto-mode). |
+| `climate` per zone | Only for a zone you linked a temperature sensor to, see [Zone climate entities](#zone-climate-entities): the zone's target temperature and on/off, with your sensor's value as the current temperature. |
 | `select` **Temperature unit** | °C or °F for the whole controller, wall panel included. |
 
 ### Per-mode setpoint memory
@@ -54,12 +55,77 @@ setpoint sent in Auto is put back within about 20 seconds. So in Auto the zone
 target temperatures only show what the controller uses, and setting one is
 refused with a message. Pick Cool, Heat, Dry or Fan to set them.
 
+### Zone climate entities
+
+The controller does not tell Home Assistant how warm a zone is (see below). If
+you have a temperature sensor of your own in a zone, you can link it: open the
+integration, choose **Configure** and pick the sensor for that zone. The zone
+then gets a climate entity, next to its switch and its number:
+
+* **Target temperature** is the zone's setpoint, the same one as the number.
+  In Auto it can't be changed, see [Auto mode](#auto-mode).
+* **Current temperature** is your sensor's value plus an offset.
+* **Mode**: a zone has no mode of its own. It shows the system's mode while the
+  system is on and the zone is open, and Off otherwise. Off closes the zone,
+  the system's mode opens it. A zone does not turn the system on or off: with
+  the system off, opening a zone from its climate entity is refused, and so is
+  turning off an always-open zone.
+
+Empty the sensor field again and the climate entity is gone.
+
+**The temperature shown comes from your sensor, not from the controller.** The
+controller keeps regulating each zone on the zone's own RF remote, and it does
+that with a dead band: in Heat it starts roughly 1.5 °C below the target and
+stops roughly 1.5 °C above it, in Cool the other way round. So even a perfect
+sensor swings about 3 °C around the target, and yours sits in another spot and
+reads something else than the remote. The value shown will not line up exactly
+with when the unit starts and stops. For the same reason there is no heating /
+cooling / idle state on these entities: the controller does not report it, and
+it cannot be worked out from a sensor it does not regulate on.
+
+The **offset** is there to line the two up. It is added to the sensor's value,
+in °C: if your sensor reads 1.5 °C more than the remote, set −1.5. The
+attributes show what is used: `temperature_sensor`, `sensor_temperature` (the
+sensor's own value), `temperature_offset`, `offset_source` and `calibration`.
+
+#### Learning the offset
+
+With **Learn the temperature offsets** ticked (it is off by default), the
+integration works the offset out itself, per zone, separately for Heat and for
+Cool:
+
+* It watches the sensor's value while the zone heats or cools on its own: the
+  system on in Heat or Cool, the zone open, the target left alone. The value
+  turns around when the unit starts and when it stops. Halfway between those
+  two turning points is what the sensor reads when the remote reads the target,
+  and the difference with the target is one sample of the offset.
+* Only a clean cycle counts: a swing of about twice the dead band (2.4 to
+  4.5 °C) from start to stop within two hours. Sun on the house, a slow drift,
+  or a zone that was only topped up give no sample.
+* An offset is learned once three samples agree to within 0.3 °C. The last ten
+  samples are kept, so it follows the seasons. **It needs the zone to cycle on
+  its own several times**, which can take days.
+* **The always-open zone only learns while every other zone is closed.** While
+  another zone is open its damper follows that zone, and its cycles say nothing
+  about its own sensor.
+* **A zone that never cycles keeps the manual offset**: a room that other heat
+  keeps warm, or a mode you never use. The same goes for the time until enough
+  was learned. The offset of one mode is never used for the other.
+* While the system is off, or in Dry, Fan or Auto, the offset of the mode it
+  last regulated in (Heat or Cool) is used.
+
+What was learned belongs to the sensor: link another sensor to a zone and that
+zone starts again. **Forget the learned offsets** in the same form drops
+everything. Unticking **Learn the temperature offsets** goes back to the manual
+offsets and keeps what was learned (`.storage/gree_zone.<entry_id>.calibration`).
+
 ### Not available: zone temperatures and airflow
 
 The panel shows each zone's ambient temperature, but the WiFi module never
 exposes it: no released firmware (v1.21, v1.27, v1.28) has a field for it and
 there is no raw pass-through. See [docs/PROTOCOL.md](docs/PROTOCOL.md#zone-ambient-temperatures)
 for where the values actually travel and the hardware options for reading them.
+A sensor of your own can stand in for it, see [Zone climate entities](#zone-climate-entities).
 
 The same goes for which zones have air flowing right now: the module reports
 no damper state, and not whether the unit is heating or cooling at all. The
@@ -123,8 +189,8 @@ the fragile WiFi module.
 ```
 custom_components/gree_zone/   the integration
 docs/PROTOCOL.md               everything known about the device and protocol
-tests/                         setpoint-memory tests against a simulated controller,
-                               and the °C/°F setpoint conversions
+tests/                         setpoint-memory, zone climate and calibration tests against
+                               a simulated controller, and the °C/°F conversions
 tools/gree_probe.py            CLI to scan / bind / list sub-units / read / write columns
 tools/firmware_fields.py       list the column names a module firmware supports
 upstream/                      notes on the port to gree-climate 5.0 (merged)

@@ -26,11 +26,24 @@
     "step": {
       "init": {
         "title": "Gree Zone Controller",
+        "description": "A zone with a temperature sensor gets a climate entity, with the sensor's value as its current temperature. The controller does not use that sensor: it keeps regulating on the zone's own remote. The offset is added to the sensor's value, in °C. Empty a sensor field to take that zone's climate entity away again.\n\n{zones}",
         "data": {
-          "setpoint_memory": "Remember zone setpoints per mode"
+          "setpoint_memory": "Remember zone setpoints per mode",
+          "zone_1_sensor": "Zone 1 temperature sensor", "zone_1_offset": "Zone 1 temperature offset",
+          "zone_2_sensor": "Zone 2 temperature sensor", "zone_2_offset": "Zone 2 temperature offset",
+          "zone_3_sensor": "Zone 3 temperature sensor", "zone_3_offset": "Zone 3 temperature offset",
+          "zone_4_sensor": "Zone 4 temperature sensor", "zone_4_offset": "Zone 4 temperature offset",
+          "zone_5_sensor": "Zone 5 temperature sensor", "zone_5_offset": "Zone 5 temperature offset",
+          "zone_6_sensor": "Zone 6 temperature sensor", "zone_6_offset": "Zone 6 temperature offset",
+          "zone_7_sensor": "Zone 7 temperature sensor", "zone_7_offset": "Zone 7 temperature offset",
+          "zone_8_sensor": "Zone 8 temperature sensor", "zone_8_offset": "Zone 8 temperature offset",
+          "auto_calibration": "Learn the temperature offsets",
+          "forget_calibration": "Forget the learned offsets"
         },
         "data_description": {
-          "setpoint_memory": "Like the wall panel: learn each zone's setpoint per mode, and set them again when you change the mode from Home Assistant. Auto is left out, because the controller sets the zone setpoints itself there. Off: a mode change leaves the zone setpoints as they are. What was learned is kept."
+          "setpoint_memory": "Like the wall panel: learn each zone's setpoint per mode, and set them again when you change the mode from Home Assistant. Auto is left out, because the controller sets the zone setpoints itself there. Off: a mode change leaves the zone setpoints as they are. What was learned is kept.",
+          "auto_calibration": "Learn each zone's offset from how its sensor's value goes up and down while the zone heats or cools on its own, per mode. A learned offset is used instead of the zone's offset above. That takes a few clean cycles: until then, and for a zone that never cycles, the offset above is used. Off: nothing is learned and the offsets above are used. What was learned is kept.",
+          "forget_calibration": "Drops everything that was learned, for every zone, when you submit. The box is empty again the next time."
         }
       }
     }
@@ -38,6 +51,15 @@
   "exceptions": {
     "auto_sets_setpoints": {
       "message": "In Auto the controller sets the zone setpoints itself, so the setpoint of {zone} cannot be changed. Switch to another mode first."
+    },
+    "zone_always_open": {
+      "message": "{zone} is an always-open zone. It cannot be turned off."
+    },
+    "system_off": {
+      "message": "The system is off. Turn the system on first: {zone} does not turn it on."
+    },
+    "zone_has_no_mode": {
+      "message": "{zone} has no mode of its own. It follows the mode of the system."
     }
   }
 }
