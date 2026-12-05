@@ -1,38 +1,40 @@
-# Porting zone controller support to RobHofmann/HomeAssistant-GreeClimateComponent
+# Porting zone controller support to gree-climate
 
-Everything learned in this project, ported onto the 5.0 rewrite of
-[RobHofmann/HomeAssistant-GreeClimateComponent](https://github.com/RobHofmann/HomeAssistant-GreeClimateComponent)
-(domain `gree_custom`), so zone controllers can be supported in one place.
-Work happens on branches of the fork
+Everything learned in this project was ported onto the 5.0 rewrite of
+[gree-climate](https://github.com/hass-gree/gree-climate) (domain `gree_custom`;
+until December 2026 it was RobHofmann/HomeAssistant-GreeClimateComponent), so
+zone controllers are supported in one place. Work happened on branches of the
+fork
 [Twintop/HomeAssistant-GreeClimateComponent](https://github.com/Twintop/HomeAssistant-GreeClimateComponent).
 
-## Where things stand
+**Done.** All five pull requests were merged into `5.0-dev`. 5.0 became the
+`master` branch on 2026-12-01
+([#601](https://github.com/hass-gree/gree-climate/pull/601)) and was released
+as 5.0.0 the same day, so every 5.0 release supports the zone controller. This
+file is kept as the record of the port.
 
-**Merged upstream** (the preparation found while porting, and PR 4):
+## What was merged
 
 | PR | What |
 | --- | --- |
-| [#547](https://github.com/RobHofmann/HomeAssistant-GreeClimateComponent/pull/547) | Accept a scan reply without `cid` (the zone controller sends none, so it could not be discovered) |
-| [#548](https://github.com/RobHofmann/HomeAssistant-GreeClimateComponent/pull/548) | DHCP step: look up the sub-unit by its own MAC, and deep-copy the entry data so a new IP is saved |
-| [#549](https://github.com/RobHofmann/HomeAssistant-GreeClimateComponent/pull/549) | Climate: skip a device without modes instead of stopping; offer target temperature and swing only when the unit has them |
-| [#552](https://github.com/RobHofmann/HomeAssistant-GreeClimateComponent/pull/552) | PR 4, zone controller support: squash-merged by @RobHofmann as `b463957`, from `c0d0eea` after eight review rounds. The commits and the review are below. |
-
-**Remaining: one PR**, on `5.0-dev` @ `bda7cee` (after #552 and #554, the reconfigure menu). The memory was planned as two PRs (5 for zones, 6 for every device) until review of #552 asked for one:
-
-| PR | Branch | Commits | What | Tests | Status |
-| --- | --- | --- | --- | --- | --- |
-| 5 | [`zone-setpoint-memory`](https://github.com/Twintop/HomeAssistant-GreeClimateComponent/tree/zone-setpoint-memory) | `e869775`, `a7fee8f`, `f759b41`, `4edcfaa` | Remember the target temperature per mode on every device that has one, zones included: stored per device as raw columns (with the half-degree/°F bit), a device option that is on by default, removed with its config entry | 341 | ready to open |
+| [#547](https://github.com/hass-gree/gree-climate/pull/547) | Accept a scan reply without `cid` (the zone controller sends none, so it could not be discovered) |
+| [#548](https://github.com/hass-gree/gree-climate/pull/548) | DHCP step: look up the sub-unit by its own MAC, and deep-copy the entry data so a new IP is saved |
+| [#549](https://github.com/hass-gree/gree-climate/pull/549) | Climate: skip a device without modes instead of stopping; offer target temperature and swing only when the unit has them |
+| [#552](https://github.com/hass-gree/gree-climate/pull/552) | PR 4, zone controller support: squash-merged by @RobHofmann as `b463957` on 2026-11-10, from `c0d0eea` after eight review rounds. The commits and the review are below. |
+| [#566](https://github.com/hass-gree/gree-climate/pull/566) | PR 5, remember the target temperature per mode, for every device with a target and for the zones of a zone controller: squash-merged as `95af0ff` on 2026-11-22, after review rounds that made it much smaller. What merged is under [PR 5](#pr-5-remember-the-target-temperature-per-mode). |
 
 PR 4's commits, for the review notes below: `43f4881`, `d54829c`, `fe1f4de`, `5bfa6cb`, `d6abdcd`, `d666fe1`, `3a806af`, `9f11775`, `d7f57c4`, `6d4c77b`, `2f14e87`, `07f605c`, `b922a26`, `a788528`, `e21a986`, `e33b6f7`, `3f55495`, `c0d0eea` (290 tests at the time).
 
-The `5.0-dev` baseline is 327 tests (on Linux, see
-[Running the upstream tests](#running-the-upstream-tests)). The branch passes
-Ruff 0.17.0 (the pinned version), and Mypy and Pylint show nothing new compared
-with `5.0-dev`. Mypy
-has to run with Home Assistant installed (`pip install homeassistant`, plus the
-`enum_identity_compare` plugin from Home Assistant core that `mypy.ini` names).
-Without it every Home Assistant type is `Any`, and real errors slip through: the
-first runs here missed the one Rob found in #552.
+Also checked on the controller for the maintainers, not our PR:
+[#574](https://github.com/hass-gree/gree-climate/pull/574), the "Use
+half-degrees °C" option. After that check, zones default to half degrees and
+the option carries over from one zone to the next in the form. Merged on
+2026-11-23.
+
+Mypy has to run with Home Assistant installed (`pip install homeassistant`,
+plus the `enum_identity_compare` plugin from Home Assistant core that
+`mypy.ini` names). Without it every Home Assistant type is `Any`, and real
+errors slip through: the first runs here missed the one Rob found in #552.
 
 ### Review of #552
 
@@ -61,12 +63,12 @@ test install: with the offline fake gateway removed from the YAML again, the
 entry loads at the next start and both the issue and the gateway device are
 gone.
 
-### Checked on the real system (Home Assistant 2026.10, LE60-13/GH)
+### Checked on the real system (Home Assistant 2026.10 and 2026.11, LE60-13/GH)
 
 Each branch was installed on a Home Assistant test install (YAML, next to
 `gree_zone`) and driven through real service calls. After every run the
-controller, the memory stores of both integrations, the test config and the
-installed code were put back exactly as they were, and checked.
+controller was put back as it was, and checked. Up to #552 the memory stores of
+both integrations, the test config and the installed code were put back too.
 
 | PR | What was checked |
 | --- | --- |
@@ -80,13 +82,18 @@ installed code were put back exactly as they were, and checked.
 | 4, cloud + local (review round 6) | With `3f55495`, a cloud + local entry added through the UI offered the AC unit and all four zones with the names from the Gree app, all marked Local. Every device bound locally with the key from the cloud, the gateway device showed as "Zone controller" with all five linked, and Master 18.5 °C went out as 2/1 and back to 2/0. The debug log of the flow had no token, password or email. Before the fix, the first try offered only the AC unit, and its setup log held the cloud password in clear text: the reason for `e33b6f7`. Restored afterwards by merging only the gree_custom items back into the registries; the controller matched the snapshot. |
 | 5, review round 7 | With `ed3865e` on the test install: the entry loaded without errors, and with the option at its default the memory learned all four zones (`StTem` and `StFahFlg` under Heat) and nothing for the AC unit. No mode was changed. Restored afterwards. |
 | 4, review round 3 | In °C, `StTem` 2 with `StFahFlg` 1 written over WiFi stayed for minutes and through panel use, while the panel showed 18: the bit is the half degree, the panel shows only whole degrees. Through Home Assistant with PR 4: zone numbers step 0.5 °C; Master 18.5 °C went out as 2/1; in °F, 21 °C went out as 70 °F (5/1); back in °C, 18 went out as 2/0. After the first poll every unit keeps only `StTem`, `StFahFlg` and `TemUnit`. Restored afterwards, both memory stores put back. |
+| #574 (Home Assistant 2026.11.1) | For the maintainers: zones offer the "Use half-degrees °C" option and the AC unit does not; a zone with no stored choice keeps step 0.5 after the upgrade (19.5 went out as 3/1), an explicit `false` gives step 1; the AC unit keeps its °C/°F select, and in °F the zones use the table (67 °F as 3/1). |
+| 5, final design (`3ff1437`, Home Assistant 2026.11.1) | Fan with an empty memory kept the zones at 19 °C; zones set to 20 °C in Fan; a change made outside (through `gree_zone`) right before a mode change from Home Assistant was learned by the read before the change; Heat recalled 19 °C and Fan 20 °C; after a restart the memory was still there and recall still worked. |
 
 ## The plan
+
+Written before the PRs were opened. PR 4 merged as planned; PR 5 changed in
+review, and its section below describes what merged.
 
 ### Why two PRs (planned as three)
 
 Review of #547–#549 brought two suggestions from @p-monteiro
-([#549](https://github.com/RobHofmann/HomeAssistant-GreeClimateComponent/pull/549)):
+([#549](https://github.com/hass-gree/gree-climate/pull/549)):
 give every device a type instead of a zone-only role, and remember the target
 temperature per mode on every device, not only zones. They were weighed before
 the zone PRs were opened:
@@ -152,31 +159,31 @@ the zone PRs were opened:
 
 ### PR 5: Remember the target temperature per mode
 
-* `SetpointMemory` in `aiogree/setpoint_memory.py` learns from polls once a
-  device reports the same mode twice. Mode and target come in one reply.
-* Storage keyed by device: `{device MAC: {mode: {column: raw value}}}`, for a
-  zone `{"StTem": 4, "StFahFlg": 0}`, for a unit `SetTem` and `TemRec`. Raw
-  columns are the same in °C and °F, so a value comes back right also after
-  the unit was switched between the modes.
+As merged in #566. The first version stored raw columns in a `Store` of its own
+inside `aiogree`; review asked for a smaller design on the Home Assistant side.
+
+* `SetpointMemory` in `custom_components/gree_custom/setpoint_memory.py` does
+  no I/O. The coordinator calls `learn()` after every read; a value is stored
+  once a device reports the same mode twice (mode and target come in one
+  reply), not while a sent value is still unconfirmed, and not while a unit is
+  off. A zone's `Pow` is its damper, so a closed zone still counts.
+* Stored per device and mode as the target temperature and its unit, for
+  example `{"temperature": 20.5, "unit": "C"}`. A unit change between modes is
+  converted with Home Assistant's `TemperatureConverter`.
 * On a mode change from Home Assistant, the stored target of the new mode is
   set; a mode with nothing stored keeps the current target. Changes made with
   a remote, the panel or the app are learned, but not acted on.
   * A standalone or VRF unit sends it in the same command as the mode. No
     recall into Auto, where the unit ignores the target.
   * Zones follow the mode of their ducted unit, like the wall panel: before the
-    change the zones are read again and stored under the old mode, after it the
-    stored values of the new mode are sent.
+    change the zones are read again, so the old mode keeps a last-second
+    change, and after it the stored values of the new mode are sent.
+* The memory lives in the restore data of the climate entity, so it needs no
+  store of its own and goes away with the entity.
 * A device option, **Remember Target Temperature per Mode** (`setpoint_memory`),
-  for every device with a target temperature, zones included. On by default. It
-  is in the device options form, so it also shows under **Edit a device** in the
-  reconfigure menu from #554.
-* `__init__.py` keeps it in a `Store` per config entry
-  (`.storage/gree_custom.<entry_id>.setpoints`), saved when the entry unloads and
-  removed with the entry (`async_remove_entry()`). Without the save on unload, a
-  delayed save still pending would write the file again after the removal. No
-  Home Assistant imports in the
-  memory itself; fully tested against fakes. Standalone and VRF units are only
-  tested against fakes; a split or VRF owner should try it before merge.
+  on by default, on the device whose mode changes: a unit with `SetTem`, or the
+  AC unit of a zone controller, where it covers every zone as the panel does.
+  There is no option per zone.
 
 ## Testing a branch in Home Assistant without the UI
 
@@ -200,8 +207,8 @@ gree_custom:
 ```
 
 `restore_states: false` keeps a test install from pushing old states to the real
-controller after a restart. With PR 5 the per-mode memory is stored in
-`.storage/gree_custom.<entry_id>.setpoints`.
+controller after a restart. The per-mode memory is in the restore state of the
+AC unit's climate entity (`.storage/core.restore_state`).
 
 Home Assistant shows a **"legacy folder"** repair while an old 4.x
 `custom_components/gree` folder exists. That is upstream asking you to remove the
@@ -212,9 +219,9 @@ Keep only one of them long-term.
 
 ## Running the upstream tests
 
-CI runs `pytest` on Linux with Python 3.14 and `requirements_dev.txt`. Since
+CI runs `pytest` on Linux with Python 3.14 and `requirements_test.txt`. Since
 #554 that includes config flow tests in `tests/config_flow/`, which run a real
-Home Assistant through `pytest-homeassistant-custom-component` and bind
+Home Assistant through the Home Assistant pytest plugin and bind
 loopback addresses out of `127.0.0.0/8`. They need Linux: on Windows the plugin
 does not even load (Home Assistant's `runner.py` imports `fcntl`), and as an
 installed pytest plugin it then breaks every run.
@@ -226,7 +233,7 @@ example with Podman:
 git archive -o branch.tar <branch>
 podman run --rm -v "$PWD:/work:ro" docker.io/library/python:3.14 bash -c '
   mkdir /src && tar -x -C /src -f /work/branch.tar && cd /src &&
-  pip install -q -r requirements_dev.txt && pytest -q'
+  pip install -q -r requirements_test.txt && pytest -q'
 ```
 
 **On Windows**, everything except the config flow tests:

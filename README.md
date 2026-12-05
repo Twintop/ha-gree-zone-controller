@@ -4,11 +4,12 @@ Local control of the **Gree LE60-13/GH zone control system** (sold in Australia
 and New Zealand, also under Seeley/Braemar) through its optional **ME31-00/C13
 WiFi module**, using the same LAN protocol as the Gree+ app. No cloud.
 
-The stock Home Assistant Gree integration and the popular custom Gree
-components treat every Gree device as a single split-system AC. The zone
-controller is different: it is a *gateway* with one sub-unit for the ducted AC
-and one per zone, it uses its own mode numbering and its own column names, and
-its WiFi module is fragile. This integration handles all of that.
+The stock Home Assistant Gree integration treats every Gree device as a single
+split-system AC. The zone controller is different: it is a *gateway* with one
+sub-unit for the ducted AC and one per zone, it uses its own mode numbering and
+its own column names, and its WiFi module is fragile. This integration handles
+all of that. The same support is now also part of
+[gree-climate](#gree-climate-50) 5.0, the custom Gree integration.
 
 ## Entities
 
@@ -98,11 +99,24 @@ Give the module a fixed IP (DHCP reservation).
   integration can't control it: the WiFi module uses an older Gree cloud
   protocol, not MQTT. See [docs/PROTOCOL.md](docs/PROTOCOL.md#gree-cloud).
 
-## Upstream
+## gree-climate 5.0
 
-The same support is in the process of being ported to RobHofmann's
-[HomeAssistant-GreeClimateComponent](https://github.com/RobHofmann/HomeAssistant-GreeClimateComponent)
-5.0 rewrite (`gree_custom`), with tests. See [upstream/README.md](upstream/README.md).
+The zone controller support of this integration was ported to
+[gree-climate](https://github.com/hass-gree/gree-climate) (formerly
+RobHofmann/HomeAssistant-GreeClimateComponent, domain `gree_custom`). It ships
+with gree-climate 5.0, its default version since 5.0.0 (1 December 2026): the
+controller with its zones, zone switches and target temperatures, °C and °F,
+half degrees, and the per-mode setpoint memory. All five pull requests are
+merged: [#547](https://github.com/hass-gree/gree-climate/pull/547),
+[#548](https://github.com/hass-gree/gree-climate/pull/548),
+[#549](https://github.com/hass-gree/gree-climate/pull/549),
+[#552](https://github.com/hass-gree/gree-climate/pull/552) and
+[#566](https://github.com/hass-gree/gree-climate/pull/566). See
+[upstream/README.md](upstream/README.md) for how the port went.
+
+If you already use gree-climate for other Gree units, it can run the zone
+controller too. Use one of the two for a controller, not both: each one polls
+the fragile WiFi module.
 
 ## Repository layout
 
@@ -113,7 +127,7 @@ tests/                         setpoint-memory tests against a simulated control
                                and the °C/°F setpoint conversions
 tools/gree_probe.py            CLI to scan / bind / list sub-units / read / write columns
 tools/firmware_fields.py       list the column names a module firmware supports
-upstream/                      notes and patch for the port to gree_custom (5.0)
+upstream/                      notes on the port to gree-climate 5.0 (merged)
 ```
 
 Tests: `pip install cryptography pytest && pytest`.
