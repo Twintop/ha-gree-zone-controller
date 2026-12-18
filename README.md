@@ -162,7 +162,7 @@ upstream/                      notes on the port to gree-climate 5.0 (merged)
 Tests: `pip install cryptography pytest && pytest`.
 
 Tested with: LE60-13/GH, WiFi module firmware `362001062617` v1.27
-(`U-W05SAV1.27`), Home Assistant 2026.10.
+(`U-W05SAV1.27`), Home Assistant 2026.12.
 
 ## License
 
