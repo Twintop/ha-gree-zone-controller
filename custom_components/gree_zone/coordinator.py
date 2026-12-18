@@ -16,17 +16,27 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .api import GreeZoneClient, GreeZoneError
 from .const import (
     AC_COLS,
+    COL_I_DEMAND,
+    COL_QUIET,
+    COL_SAVE,
     CONF_AC_UNIT,
     CONF_KEY,
     CONF_SETPOINT_MEMORY,
     CONF_ZONES,
     DEFAULT_SETPOINT_MEMORY,
     DOMAIN,
+    FAN_HIGH,
+    FAN_TURBO,
+    FUNCTION_MODES,
     MODE_AUTO,
+    MODE_COOL,
+    MODE_HEAT,
+    SAVE_COOL_LIMIT,
+    SAVE_HEAT_LIMIT,
     SCAN_INTERVAL_SECONDS,
     ZONE_COLS,
 )
-from .temperature import from_unit
+from .temperature import MAX_C, MAX_F, MIN_C, MIN_F, UNIT_F, from_unit, to_unit
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,10 +47,13 @@ CONFIRM_DELAY_SECONDS = 4
 
 # The wall panel remembers zone setpoints per mode and recalls them when the mode
 # is changed on the panel; mode changes over WiFi skip that, so we keep our own
-# copy, learning changes made anywhere (HA, panel, app). Mode and setpoints are
-# read in one gateway reply so they always belong together, and a reading is only
-# learned once the mode was also seen on the previous poll, so a poll caught in
-# the middle of a panel mode switch is never stored under the wrong mode.
+# copy, learning changes made anywhere (HA, panel, app). Mode, I-Demand and the
+# setpoints are read in one gateway reply so they always belong together, and a
+# reading is only learned once the mode and I-Demand were also seen on the
+# previous poll, so a poll caught in the middle of a panel mode switch is never
+# stored under the wrong mode. While I-Demand is on, the controller sets every
+# zone to 27 °C in Cool and puts the real setpoints back when it goes off, so
+# nothing is learned then.
 MODE_SETTLE_SECONDS = 8
 # Version 1 stored only StTem per zone, version 2 stores StTem and its bit.
 STORAGE_VERSION = 2
@@ -94,7 +107,8 @@ class GreeZoneCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self._held: dict[str, dict[str, tuple[Any, float]]] = {}
         self.setpoint_memory: SetpointMemory = {}
         self._store = _MemoryStore(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.setpoints")
-        self._mode: int | None = None
+        # Mode and I-Demand of the last gateway reply, and since when
+        self._mode: tuple[int | None, int | None] | None = None
         self._mode_since = 0.0
 
     async def async_load_memory(self) -> None:
@@ -119,14 +133,15 @@ class GreeZoneCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             slot[zone_mac] = dict(setpoint)
             self._store.async_delay_save(lambda: self.setpoint_memory, 5)
 
-    def _learn(self, mode: int | None, setpoints: dict[str, Setpoint]) -> None:
+    def _learn(self, mode: int | None, demand: int | None, setpoints: dict[str, Setpoint]) -> None:
         now = time.monotonic()
-        if mode != self._mode:
-            self._mode, self._mode_since = mode, now
+        if (mode, demand) != self._mode:
+            self._mode, self._mode_since = (mode, demand), now
             return
         if (
             not self.memory_enabled
             or mode is None
+            or demand
             or self._held
             or now - self._mode_since < MODE_SETTLE_SECONDS
         ):
@@ -134,9 +149,9 @@ class GreeZoneCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         for zone_mac, setpoint in setpoints.items():
             self._remember(mode, zone_mac, setpoint)
 
-    async def _read_setpoints(self) -> tuple[int | None, dict[str, Setpoint]]:
-        """Mode plus every zone's setpoint and bit, from a single gateway reply."""
-        cols = ["Mod"]
+    async def _read_setpoints(self) -> tuple[int | None, int | None, dict[str, Setpoint]]:
+        """Mode, I-Demand and every zone's setpoint and bit, from one gateway reply."""
+        cols = ["Mod", COL_I_DEMAND]
         for setpoint_col, bit_col in self._setpoint_cols.values():
             cols += [setpoint_col, bit_col]
         res = await self.client.status(self.client.mac, cols)
@@ -145,16 +160,16 @@ class GreeZoneCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             for mac, (setpoint_col, bit_col) in self._setpoint_cols.items()
             if setpoint_col in res
         }
-        return res.get("Mod"), setpoints
+        return res.get("Mod"), res.get(COL_I_DEMAND), setpoints
 
     async def _poll(self) -> dict[str, dict[str, Any]]:
-        mode, setpoints = await self._read_setpoints()
+        mode, demand, setpoints = await self._read_setpoints()
         data = {self.ac_unit: await self.client.status(self.ac_unit, AC_COLS)}
         for zone in self.zones:
             data[zone["mac"]] = await self.client.status(zone["mac"], ZONE_COLS)
             if zone["mac"] in setpoints:
                 data[zone["mac"]].update(setpoints[zone["mac"]])
-        self._learn(mode, setpoints)
+        self._learn(mode, demand, setpoints)
         return data
 
     async def _async_update_data(self) -> dict[str, dict[str, Any]]:
@@ -209,12 +224,21 @@ class GreeZoneCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         async_call_later(self.hass, CONFIRM_DELAY_SECONDS, self._async_confirm)
 
     async def async_set_setpoint(self, zone_mac: str, value: float) -> None:
-        """Set a zone's setpoint, in the controller's unit. Refused in Auto."""
-        if (self.data or {}).get(self.ac_unit, {}).get("Mod") == MODE_AUTO:
+        """Set a zone's setpoint, in the controller's unit.
+
+        Refused in Auto and while I-Demand is on: the controller sets the zone
+        setpoints itself then.
+        """
+        refusal = None
+        if self.ac_values.get("Mod") == MODE_AUTO:
+            refusal = "auto_sets_setpoints"
+        elif self.ac_values.get(COL_I_DEMAND):
+            refusal = "i_demand_sets_setpoints"
+        if refusal:
             name = next((z["name"] for z in self.zones if z["mac"] == zone_mac), zone_mac)
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
-                translation_key="auto_sets_setpoints",
+                translation_key=refusal,
                 translation_placeholders={"zone": name},
             )
         raw, bit = from_unit(value, self.temperature_unit)
@@ -229,11 +253,12 @@ class GreeZoneCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             # Snapshot the outgoing mode from a fresh read, in case a setpoint was
             # changed on the panel or app since the last poll.
             try:
-                read_mode, setpoints = await self._read_setpoints()
+                read_mode, demand, setpoints = await self._read_setpoints()
             except GreeZoneError as err:
                 _LOGGER.debug("Could not snapshot setpoints before mode change: %s", err)
             else:
-                if read_mode == current:
+                # With I-Demand on they are the controller's 27 °C, not the user's
+                if read_mode == current and not demand:
                     for zone_mac, setpoint in setpoints.items():
                         self._remember(current, zone_mac, setpoint)
         await self.async_command(self.ac_unit, {"Pow": 1, "Mod": mode})
@@ -245,10 +270,82 @@ class GreeZoneCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 # Both columns: the controller keeps an old bit otherwise.
                 await self.async_command(zone["mac"], dict(stored))
 
+    async def async_set_fan_speed(self, speed: int) -> None:
+        """Set WdSpd. Turbo turns Quiet off, as it does on the wall panel."""
+        values: dict[str, int] = {}
+        if speed == FAN_TURBO and self.ac_values.get(COL_QUIET):
+            values[COL_QUIET] = 0
+        values["WdSpd"] = speed
+        await self.async_command(self.ac_unit, values)
+
+    async def async_set_quiet(self, on: bool) -> None:
+        """Turn Quiet on or off.
+
+        The controller puts Quiet back to off when it is turned on over WiFi
+        while the fan runs at Turbo. The wall panel drops the fan to High in
+        that case, so this sends High with it.
+        """
+        values: dict[str, int] = {}
+        if on and self.ac_values.get("WdSpd") == FAN_TURBO:
+            values["WdSpd"] = FAN_HIGH
+        values[COL_QUIET] = int(on)
+        await self.async_command(self.ac_unit, values)
+
+    def function_available(self, col: str) -> bool:
+        """Whether this function can be used in the current mode."""
+        modes = FUNCTION_MODES.get(col)
+        return modes is None or self.ac_values.get("Mod") in modes
+
+    @property
+    def auto_available(self) -> bool:
+        """Whether Auto can be chosen: not while Save is on.
+
+        The controller refuses Auto then, and on the way it set every zone to
+        25 °C (seen from Cool on 2026-12-18).
+        """
+        return not self.ac_values.get(COL_SAVE)
+
+    def save_limit(self, cols: tuple[str, str]) -> float | None:
+        """A Save limit (SAVE_COOL_LIMIT or SAVE_HEAT_LIMIT) in the controller's unit."""
+        raw = self.ac_values.get(cols[0])
+        if raw is None:
+            return None
+        return to_unit(raw, self.ac_values.get(cols[1], 0), self.temperature_unit)
+
+    async def async_set_save_limit(self, cols: tuple[str, str], value: float) -> None:
+        """Set a Save limit, in the controller's unit.
+
+        With Save on, the controller moves every zone setpoint outside the new
+        limit onto it, and keeps it there after Save is turned off.
+        """
+        raw, bit = from_unit(value, self.temperature_unit)
+        await self.async_command(self.ac_unit, {cols[0]: raw, cols[1]: bit})
+
+    def setpoint_range(self) -> tuple[float, float]:
+        """The range a zone setpoint can take now, in the controller's unit.
+
+        With Save on, a zone goes no lower than the cool limit in Cool, and no
+        higher than the heat limit in Heat.
+        """
+        low, high = (MIN_F, MAX_F) if self.temperature_unit == UNIT_F else (MIN_C, MAX_C)
+        if not self.ac_values.get(COL_SAVE):
+            return low, high
+        mode = self.ac_values.get("Mod")
+        if mode == MODE_COOL and (limit := self.save_limit(SAVE_COOL_LIMIT)) is not None:
+            low = min(max(low, limit), high)
+        elif mode == MODE_HEAT and (limit := self.save_limit(SAVE_HEAT_LIMIT)) is not None:
+            high = max(min(high, limit), low)
+        return low, high
+
+    @property
+    def ac_values(self) -> dict[str, Any]:
+        """The AC unit's columns, as last read or commanded."""
+        return (self.data or {}).get(self.ac_unit, {})
+
     @property
     def temperature_unit(self) -> int | None:
         """TemUnit of the controller: 0 °C, 1 °F. None before the first poll."""
-        return (self.data or {}).get(self.ac_unit, {}).get("TemUnit")
+        return self.ac_values.get("TemUnit")
 
     def _setpoint_of(self, zone_mac: str) -> Setpoint:
         """A zone's current setpoint and bit, as last read or commanded."""

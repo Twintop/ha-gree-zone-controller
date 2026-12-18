@@ -38,6 +38,9 @@
   "exceptions": {
     "auto_sets_setpoints": {
       "message": "In Auto the controller sets the zone setpoints itself, so the setpoint of {zone} cannot be changed. Switch to another mode first."
+    },
+    "i_demand_sets_setpoints": {
+      "message": "While I-Demand is on, the controller sets the zone setpoints itself, so the setpoint of {zone} cannot be changed. Turn I-Demand off on the wall panel first."
     }
   }
 }

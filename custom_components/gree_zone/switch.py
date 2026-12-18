@@ -1,4 +1,4 @@
-"""Zone damper switches."""
+"""System power, zone damper switches, and the wall panel's on/off functions."""
 from __future__ import annotations
 
 from typing import Any
@@ -8,7 +8,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import COL_QUIET, COL_SAVE, COL_XFAN, DOMAIN
 from .coordinator import GreeZoneCoordinator
 from .entity import GreeZoneEntity
 
@@ -17,12 +17,19 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     coordinator: GreeZoneCoordinator = hass.data[DOMAIN][entry.entry_id]
+    functions = [
+        GreeQuietSwitch(coordinator, COL_QUIET, "Quiet", "mdi:volume-low", "quiet"),
+        GreeFunctionSwitch(coordinator, COL_XFAN, "X-Fan", "mdi:fan-clock", "xfan"),
+        GreeFunctionSwitch(coordinator, COL_SAVE, "Save", "mdi:leaf", "save"),
+    ]
     # Always-on zones get no switch: switching them off is refused by the
-    # controller or shuts the whole system down.
+    # controller or shuts the whole system down. A function whose column the
+    # module does not report (older firmware) gets no switch either.
     async_add_entities(
         [
             GreeSystemSwitch(coordinator),
             *(GreeZoneSwitch(coordinator, z) for z in coordinator.zones if not z["always_on"]),
+            *(switch for switch in functions if switch.col in coordinator.ac_values),
         ]
     )
 
@@ -47,6 +54,47 @@ class GreeSystemSwitch(GreeZoneEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.coordinator.async_command(self.sub_mac, {"Pow": 0})
+
+
+class GreeFunctionSwitch(GreeZoneEntity, SwitchEntity):
+    """A function of the wall panel that is on or off, set on the AC unit.
+
+    Unavailable in the modes where the panel does not offer it.
+    """
+
+    def __init__(
+        self, coordinator: GreeZoneCoordinator, col: str, name: str, icon: str, key: str
+    ) -> None:
+        super().__init__(coordinator, coordinator.ac_unit)
+        self.col = col
+        self._attr_name = name
+        self._attr_icon = icon
+        self._attr_unique_id = f"{coordinator.ac_unit}_{key}"
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.coordinator.function_available(self.col)
+
+    @property
+    def is_on(self) -> bool | None:
+        value = self.values.get(self.col)
+        return None if value is None else bool(value)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._async_set(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._async_set(False)
+
+    async def _async_set(self, on: bool) -> None:
+        await self.coordinator.async_command(self.sub_mac, {self.col: int(on)})
+
+
+class GreeQuietSwitch(GreeFunctionSwitch):
+    """Quiet keeps the fan speed, except Turbo: then the fan goes to High."""
+
+    async def _async_set(self, on: bool) -> None:
+        await self.coordinator.async_set_quiet(on)
 
 
 class GreeZoneSwitch(GreeZoneEntity, SwitchEntity):

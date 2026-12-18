@@ -13,7 +13,7 @@ from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import DOMAIN, FAN_LOW
 from .coordinator import GreeZoneCoordinator
 from .entity import GreeZoneEntity
 from .temperature import to_unit
@@ -74,7 +74,17 @@ class GreeZoneClimate(GreeZoneEntity, ClimateEntity):
         return MOD_TO_HVAC.get(self.values.get("Mod"))
 
     @property
+    def hvac_modes(self) -> list[HVACMode]:
+        if self.coordinator.auto_available:
+            return self._attr_hvac_modes
+        # Save is on: the controller refuses Auto
+        return [mode for mode in self._attr_hvac_modes if mode != HVACMode.AUTO]
+
+    @property
     def fan_modes(self) -> list[str]:
+        if self.hvac_mode == HVACMode.DRY:
+            # The controller runs the fan at Low in Dry and puts any other speed back
+            return [FAN_MODES[FAN_LOW]]
         if self.hvac_mode in TURBO_MODES or self.fan_mode == "turbo":
             return list(FAN_MODES.values())
         return [mode for mode in FAN_MODES.values() if mode != "turbo"]
@@ -110,7 +120,7 @@ class GreeZoneClimate(GreeZoneEntity, ClimateEntity):
             await self.coordinator.async_set_mode(HVAC_TO_MOD[hvac_mode])
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
-        await self.coordinator.async_command(self.sub_mac, {"WdSpd": FAN_TO_SPD[fan_mode]})
+        await self.coordinator.async_set_fan_speed(FAN_TO_SPD[fan_mode])
 
     async def async_turn_on(self) -> None:
         await self.coordinator.async_command(self.sub_mac, {"Pow": 1})

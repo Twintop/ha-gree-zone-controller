@@ -96,9 +96,14 @@ HidSvrVer InHid InHidSvrVer
 Observed values on a 4-zone system: `EnWdVlv1..4 = 1`, `EnValve1..4 = 1`
 (5–8 = 0) — zone fitted and enabled, they do not follow the dampers (see
 [Zone airflow](#zone-airflow-and-whether-the-unit-is-running)); `RmType1..4` = 1/14/7/8 and `RmNum1..4` = 0/1/0/2 —
-the room-name preset and number chosen on the panel; `MasterPow = 1`;
-`IndoorType = 1`; `InProtocol = 19`; `HeatSvStTemMax`/`CoolSvStTemMin`/`EnSvSt`
-— the energy-saving setpoint limits (0 = off). Unused zones report `StTemN = 4`.
+the room-name preset and number chosen on the panel; `MasterPow` — the system
+power, on the gateway (its own `Pow` stays 0); `IndoorType = 1`;
+`InProtocol = 19`. Unused zones report `StTemN = 4`. The functions of the wall
+panel (Quiet, X-Fan, Save and its limits, I-Demand, Holiday, Low Temperature
+Dry) are in [Wall panel functions](#wall-panel-functions).
+
+`tools/firmware_fields.py` also prints `Jan` … `Dec`: those are the month names
+of the C library's date formatting, not columns.
 
 ## Temperature unit and the half-degree bit
 
@@ -136,6 +141,74 @@ A setpoint written over WiFi in Auto is accepted and then put back. Seen on
 22 °C a few minutes later. On entering Auto all zones showed 20 °C (and 25 °C
 once). So the integration refuses zone setpoints in Auto, and its per-mode
 memory neither learns Auto nor sends anything when switching to it.
+
+## Wall panel functions
+
+Mapped on 2026-12-18: each function was switched on the panel while the AC
+unit (`00`), the gateway and the zones were read, and then written over WiFi
+to sub `00` while someone watched the panel. The AC unit and the gateway
+report each of these columns; the zones report `Demand` and `OMod` too.
+
+| Panel | Column | Values | Modes the panel offers it in | Write over WiFi |
+| --- | --- | --- | --- | --- |
+| Quiet | `Quier` (sic) | 0 / 1; the panel writes 1 | Cool, Heat (not Dry, Fan) | works |
+| X-Fan | `Dry` | 0 / 1 | Cool, Dry (not Fan) | works; put back in Heat |
+| Save | `EnSvSt` | 0 / 1 | Cool, Heat, Dry, Fan; not with Auto | works |
+| Save cool limit | `CoolSvStTemMin` + `CSvStTemMinFlg` | like `StTem` + bit: 8 = 24 °C | | works |
+| Save heat limit | `HeatSvStTemMax` + `HSvStTemMaxFlg` | like `StTem` + bit: 14 = 30 °C | | works |
+| I-Demand | `Demand` | 0 / 1 | Cool (not Heat, Dry, Fan) | put back |
+| Holiday | `OMod` | 0 / 1 | Heat (not Cool, Dry, Fan) | put back |
+| Low Temperature Dry | `LowDeHumi` | 0 / 1 | Dry (not Cool, Heat, Fan) | put back |
+
+"Put back": the write is answered with r 200 and the column reads the new
+value for 2–5 s (once up to 12 s), then the panel's own value again, and the
+panel never shows the change. Same when sent to the gateway instead of `00`,
+or together with `Mod` in one command.
+
+The other way round does not hold: a write that is not put back is not proof
+that the panel offers the function in that mode. Written over WiFi and read
+8 s later in each mode (scripted, 2026-12-18), `Quier` 1 held
+in Dry and Fan and `Dry` 1 held in Fan, although the panel greys those out.
+The modes in the table are the ones the panel offers.
+
+What each one does on this controller:
+
+* **Quiet** keeps the fan speed (Low, High: `WdSpd` unchanged), except Turbo.
+  On the panel, choosing Turbo turns Quiet off, and turning Quiet on from Turbo
+  sets `WdSpd` 5 (High). Over WiFi, `Quier` 1 alone while `WdSpd` is 6 is put
+  back; `WdSpd` 5 with `Quier` 1 in one command works.
+* **I-Demand** sets every zone's `StTem` to 11 (27 °C) in Cool. When it goes
+  off, the controller puts the zones' own setpoints back (23 °C here). A
+  per-mode memory must not learn the 27 °C.
+* **Save** limits the zone setpoints: in Cool none goes below the cool limit,
+  in Heat none goes above the heat limit. With Save on, raising the cool limit
+  to 24 °C moved every zone from 23 to 24 °C, from the panel and over WiFi
+  alike, and the zones **stayed at 24** after the limit went back to 16 and
+  Save was turned off. Limits of 16 °C (raw 0) are the panel's default.
+* **Save and Auto exclude each other.** With Save on, the panel's mode list
+  has no Auto, and a `Mod` 5 written over WiFi is refused: `Mod` stayed 1, but
+  every zone's `StTem` went to 9 (25 °C, Auto's cooling value) and stayed
+  there. `EnSvSt` 1 written in Auto made the controller leave Auto by itself,
+  to Heat (`Mod` 2) with the zones at Auto's 20 °C. A per-mode memory that
+  learns from what it reads then stores 20 °C for Heat. Save stays on through
+  mode changes (Heat, Dry, Fan and back to Cool).
+* **Holiday** makes the unit heat to 8 °C; the panel shows 8 °C as the target.
+  The zones' `StTem` keep their values and nothing reports the 8 °C. Changing
+  the mode on the panel turns Holiday off.
+* **Dry** mode runs the fan at Low only: the panel refuses other speeds, and a
+  `WdSpd` written over WiFi in Dry is put back to 1 within about 5 s.
+* Fan mode offers none of these functions.
+
+Not in the module at all (no column changed while they were switched on the
+panel, and the firmware has no name for them): Fresh air and its levels,
+Health, Clean remind (dirt level 01/02/03 with a number of hours), and the
+panel settings Memory, Sound, Language, Lightness, Backlight time and Main or
+subsidiary controller. The panel's Parameter View shows the outdoor
+temperature; the module has no column for it.
+
+Three columns of the table are still unexplained: `ColdMod`, `NoD` and `Dred`
+(probably the demand-response input that Australian units have for AS/NZS
+4755, not a panel setting). All three read 0.
 
 ## Message types handled by the module
 

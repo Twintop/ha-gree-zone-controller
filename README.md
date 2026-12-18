@@ -15,11 +15,14 @@ all of that. The same support is now also part of
 
 | Entity | What it does |
 | --- | --- |
-| `climate` | AC power, mode (Cool / Heat / Dry / Fan / Auto) and fan speed (Auto, Low … High, Turbo in Cool/Heat). Attribute `setpoint_memory` shows the remembered per-mode setpoints, in the controller's unit. |
+| `climate` | AC power, mode (Cool / Heat / Dry / Fan / Auto) and fan speed (Auto, Low … High, Turbo in Cool/Heat; Low only in Dry, as on the panel). Attribute `setpoint_memory` shows the remembered per-mode setpoints, in the controller's unit. |
 | `switch` **System** | Whole-system power. Zones keep their own on/off setting while the system is off, exactly like the wall panel. |
 | `switch` per zone | Opens/closes the zone. Zones marked *always open* get no switch: turning them off is refused by the controller or shuts the whole system down. |
-| `number` per zone | Zone target temperature in the controller's unit: 16–30 °C in half degrees, or 61–86 °F. Home Assistant shows it in your own unit. The wall panel shows only whole degrees in °C, so it shows 18 for 18.5. In Auto it can't be changed: see [Auto mode](#auto-mode). |
+| `number` per zone | Zone target temperature in the controller's unit: 16–30 °C in half degrees, or 61–86 °F. Home Assistant shows it in your own unit. The wall panel shows only whole degrees in °C, so it shows 18 for 18.5. In Auto and while I-Demand is on it can't be changed: see [Auto mode](#auto-mode) and [Wall panel functions](#wall-panel-functions). With Save on, the Save limits narrow its range. |
 | `select` **Temperature unit** | °C or °F for the whole controller, wall panel included. |
+| `switch` **Quiet**, **X-Fan**, **Save** | Functions of the wall panel, see [Wall panel functions](#wall-panel-functions). |
+| `number` **Save cool limit**, **Save heat limit** | The limits of Save, in whole degrees. |
+| `binary_sensor` **I-Demand**, **Holiday**, **Low temperature dry** | Functions of the wall panel that can be read but not set over WiFi. |
 
 ### Per-mode setpoint memory
 
@@ -38,6 +41,8 @@ Assistant) bypass that, so the integration keeps its own copy:
 * Auto is left out: the controller sets the setpoints itself there, so nothing
   is learned in Auto and nothing is sent when you switch to it. Auto values
   learned by version 0.2.1 or earlier are dropped when the memory is loaded.
+* Nothing is learned while I-Demand is on, because the controller sets every
+  zone to 27 °C then and puts the real setpoints back afterwards.
 
 A mode's values are learned once the system has run in that mode for one poll.
 
@@ -53,6 +58,30 @@ and 25 °C when it cools, going by the temperature of the always-open zone. A
 setpoint sent in Auto is put back within about 20 seconds. So in Auto the zone
 target temperatures only show what the controller uses, and setting one is
 refused with a message. Pick Cool, Heat, Dry or Fan to set them.
+
+### Wall panel functions
+
+The panel's **Functions** menu has more than the WiFi module shows. These can
+be used from Home Assistant:
+
+| Function | Entity | Modes | What it does |
+| --- | --- | --- | --- |
+| Quiet | `switch` | Cool, Heat | Runs the fan more quietly. It keeps the fan speed you chose, except Turbo: turning Quiet on from Turbo sets the fan to High, and choosing Turbo turns Quiet off. |
+| X-Fan | `switch` | Cool, Dry | Keeps the fan running for a while after the unit stops, to dry the coil. |
+| Save | `switch` + two `number`s | Cool, Heat, Dry, Fan | Energy saving: in Cool no zone goes below the **cool limit**, in Heat none goes above the **heat limit**. The controller moves a zone setpoint that is outside a limit onto it, **for good**: turning Save off or moving the limit back does not restore the old setpoint. Save stays on when the mode changes. **While Save is on, Auto is not offered**: the controller refuses it. |
+| I-Demand | `binary_sensor` | Cool | Energy saving: the controller sets every zone to 27 °C and puts the real setpoints back when it goes off. Zone setpoints can't be changed meanwhile. |
+| Holiday | `binary_sensor` | Heat | Frost protection: the unit heats to 8 °C. The zone setpoints stay as they are, and the module doesn't report the 8 °C. Changing the mode turns it off. |
+| Low temperature dry | `binary_sensor` | Dry | An option of Dry. What it changes on the unit was not measured. |
+
+A switch is unavailable in the modes where the panel does not offer its
+function. I-Demand, Holiday and Low temperature dry can only be turned on and
+off on the panel: the controller takes a value written over WiFi for a few
+seconds and then goes back to the panel's setting.
+
+Not available over WiFi at all: Fresh air (and its levels), Health, Clean
+remind, and the panel settings Memory, Sound, Language, brightness and
+backlight. The outdoor temperature the panel shows under Parameter View isn't
+reported either.
 
 ### Not available: zone temperatures and airflow
 
@@ -123,8 +152,8 @@ the fragile WiFi module.
 ```
 custom_components/gree_zone/   the integration
 docs/PROTOCOL.md               everything known about the device and protocol
-tests/                         setpoint-memory tests against a simulated controller,
-                               and the °C/°F setpoint conversions
+tests/                         setpoint-memory and panel-function tests against a
+                               simulated controller, and the °C/°F setpoint conversions
 tools/gree_probe.py            CLI to scan / bind / list sub-units / read / write columns
 tools/firmware_fields.py       list the column names a module firmware supports
 upstream/                      notes on the port to gree-climate 5.0 (merged)
